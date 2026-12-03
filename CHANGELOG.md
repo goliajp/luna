@@ -19,7 +19,7 @@ optimization.
 
 ---
 
-## [4.0.3] — 2026-12-03
+## [4.0.3] — 2026-12-04
 
 Two method JIT fixes for wrong results. With the JIT on (the default for
 `luna_jit` VMs and the `luna` binary), a function could return 0 where it

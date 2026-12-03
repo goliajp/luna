@@ -16,7 +16,7 @@ let v = vm.eval("return 6 * 7")?;   // [Int(42)]
 
 ## Status
 
-**v4.0.3** (2026-12-03) fixes two JIT bugs where a function returned 0
+**v4.0.3** (2026-12-04) fixes two JIT bugs where a function returned 0
 instead of no value or `nil`.
 **v4.0.2** (2026-10-04) fixes a JIT crash when a recursive function
 called a table with `__call`, or a native function, held in an upvalue.
