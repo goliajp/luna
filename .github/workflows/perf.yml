@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 env:
-  PERF_REF: cd4ecfe3ee2ec4c58f8cc741bdf0463d1bf5d771 # v4.0.2
+  PERF_REF: 2b7f9c9f2de9f04e83fd90fb30b8fd33ab3cb05c # v4.0.3
 
 # Required gate. It builds the redis_lua_shape bench of a pinned reference
 # commit (PERF_REF, normally the last release; bump it at each release) and
