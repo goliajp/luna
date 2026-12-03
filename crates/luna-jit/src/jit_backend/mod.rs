@@ -27,6 +27,7 @@ use luna_core::runtime::Value as LuaValue;
 use luna_core::runtime::function::Proto;
 use luna_core::runtime::{Gc, LuaStr};
 use luna_core::vm::isa::{Inst, Op};
+use method_math_fold::try_match_math_fold;
 
 /// per-Lua-register type lattice. `Unset` is the bottom;
 /// `Int` and `Float` are incomparable monotypes. A register that's
@@ -89,8 +90,10 @@ pub mod trace;
 
 // Owner newtype for `cranelift_jit::JITModule`, used by the per-`Vm`
 // JIT storage. Scoped `pub(crate)` — no embedder surface.
+mod chunk_flow;
 pub(crate) mod code_memory;
 mod getupval_roles;
+mod method_math_fold;
 mod send_jit_module;
 use getupval_roles::determine_getupval_roles;
 #[allow(unused_imports)]
@@ -844,7 +847,6 @@ pub fn lower_int_chunk_into<M: Module>(
         return None;
     }
     bb_starts[0] = true;
-    let mut sees_return1 = false;
     // Per-register "this slot last held a self-upval-loaded closure"
     // tag. Carried across Move; cleared by any other writer. Lookup
     // at Op::Call decides whether it's a self-recursive call we can
@@ -1205,7 +1207,6 @@ pub fn lower_int_chunk_into<M: Module>(
                 if self_upval.get(ins.a() as usize).copied().unwrap_or(false) {
                     return None;
                 }
-                sees_return1 = true;
                 if pc + 1 < n {
                     bb_starts[pc + 1] = true;
                 }
@@ -1568,6 +1569,13 @@ pub fn lower_int_chunk_into<M: Module>(
         }
     }
 
+    // compiled code returns one value or none, the same on every path: a
+    // chunk that returns one on some paths and none on others is left to
+    // the interpreter
+    let returns = chunk_flow::reachable_returns(&proto.code, &pc_to_bb, &bb_successors);
+    if returns == (true, true) {
+        return None;
+    }
     let mut bb_predecessors: Vec<Vec<usize>> = vec![Vec::new(); num_bbs];
     for src in 0..num_bbs {
         for &dst in &bb_successors[src] {
@@ -1969,6 +1977,8 @@ pub fn lower_int_chunk_into<M: Module>(
     // emit consumes Nil-tagged stores via `current_is_nil` and so
     // does NOT bail on a Nil source; arith/cmp/SetTable scan bail.
     let mut is_nil_writer: Vec<bool>;
+    let may_nil =
+        chunk_flow::may_nil_by_pc(&proto.code, num_params, max_stack, &bb_pcs, &bb_successors);
     for _ in 0..4 {
         let pre_regs = reg_kinds.clone();
         let pre_ret = ret_kind;
@@ -1991,6 +2001,12 @@ pub fn lower_int_chunk_into<M: Module>(
         let mut pc = 0;
         while pc < n {
             let ins = proto.code[pc];
+            // the walk is in pc order, so a write it passed (one branch's)
+            // has not happened on every path: take the per-path state where
+            // some path reaches the op
+            if let Some(m) = &may_nil[pc] {
+                is_nil_writer[..m.len()].copy_from_slice(m);
+            }
             match ins.op() {
                 Op::LoadI => {
                     if !RegKind::unify(&mut reg_kinds[ins.a() as usize], RegKind::Int) {
@@ -4068,7 +4084,7 @@ pub fn lower_int_chunk_into<M: Module>(
         entry_id,
         ChunkMeta {
             num_args: num_params as u8,
-            returns_one: sees_return1,
+            returns_one: returns.1,
             arg_float_mask,
             arg_table_mask,
             ret_is_float,
@@ -4201,84 +4217,6 @@ fn aligned_def(
         bcx.ins().bitcast(want, MemFlagsData::new(), value)
     };
     bcx.def_var(regs[idx], aligned);
-}
-
-/// try to recognize the 4-op `<env>.math.<fn>(R[arg])` window
-/// starting at `start_pc`. Returns `Some(MathFold)` on match, `None`
-/// otherwise. Pure inspection — no side effects, no whitelist
-/// promotion. Caller (`try_compile_int_chunk`'s pre-scan) marks the
-/// participating PCs in `folded_math[]` and pushes the fold to
-/// `math_folds`.
-fn try_match_math_fold(proto: &Proto, start_pc: usize, float_only: bool) -> Option<MathFold> {
-    let code = &proto.code;
-    let i0 = *code.get(start_pc)?;
-    let i1 = *code.get(start_pc + 1)?;
-    let i2 = *code.get(start_pc + 2)?;
-    let i3 = *code.get(start_pc + 3)?;
-
-    if !matches!(i0.op(), Op::GetTabUp) {
-        return None;
-    }
-    if !matches!(i1.op(), Op::GetField) {
-        return None;
-    }
-    if !matches!(i2.op(), Op::Move) {
-        return None;
-    }
-    if !matches!(i3.op(), Op::Call) {
-        return None;
-    }
-
-    let a = i0.a();
-    // GetTabUp reads upvals[B] indexed by consts[C]. We pin B=0
-    // (env upvalue). The frontend invariant (`env_upval_present`
-    // check in `try_compile_int_chunk`) guarantees upvals[0].name
-    // == "_ENV".
-    if i0.b() != 0 {
-        return None;
-    }
-    let k_math = proto.consts.get(i0.c() as usize).copied()?;
-    let LuaValue::Str(s) = k_math else {
-        return None;
-    };
-    if s.as_bytes() != b"math" {
-        return None;
-    }
-
-    // GetField R[A] = R[A].<key>. Same dest as source — the GetTabUp
-    // result is consumed in place.
-    if i1.a() != a || i1.b() != a {
-        return None;
-    }
-    let k_fn = proto.consts.get(i1.c() as usize).copied()?;
-    let LuaValue::Str(fname) = k_fn else {
-        return None;
-    };
-    let fn_name = MATH_LIBM_FNS
-        .iter()
-        .find_map(|&(needle, name)| (needle == fname.as_bytes()).then_some(name))?;
-
-    // Move R[A+1] = R[arg]. The destination must be the Call's arg
-    // slot.
-    if i2.a() != a + 1 {
-        return None;
-    }
-    let arg_reg = i2.b();
-
-    // Call R[A], B=2 (1 arg), C=2 (1 return).
-    if i3.a() != a || i3.b() != 2 || i3.c() != 2 {
-        return None;
-    }
-
-    Some(MathFold {
-        start_pc,
-        fn_name,
-        arg_reg,
-        dst_reg: a,
-        int_result: !float_only && is_rounding(fn_name),
-        math_key: s,
-        name_key: fname,
-    })
 }
 
 #[inline]
