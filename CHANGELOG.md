@@ -47,6 +47,12 @@ public API changes.
   nil is treated as nil where it is read. 3.2.2, 4.0.1 and 4.0.2 are
   confirmed.
 
+### Changed
+
+- `Cargo.lock`: `ruzstd` 0.9.0 → 0.9.1 (RUSTSEC-2026-0344; reached through
+  luna-aot's `object` dependency) and `clipboard-win` 5.4.1 → 5.4.2 (5.4.1
+  was yanked; reached through the `repl-line-editor` feature).
+
 ## [4.0.2] — 2026-10-04
 
 A memory-safety fix in the trace JIT. With the JIT on (the default for
