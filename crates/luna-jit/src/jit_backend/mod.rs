@@ -90,6 +90,7 @@ pub mod trace;
 
 // Owner newtype for `cranelift_jit::JITModule`, used by the per-`Vm`
 // JIT storage. Scoped `pub(crate)` — no embedder surface.
+mod chunk_flow;
 pub(crate) mod code_memory;
 mod getupval_roles;
 mod method_math_fold;
@@ -846,7 +847,6 @@ pub fn lower_int_chunk_into<M: Module>(
         return None;
     }
     bb_starts[0] = true;
-    let mut sees_return1 = false;
     // Per-register "this slot last held a self-upval-loaded closure"
     // tag. Carried across Move; cleared by any other writer. Lookup
     // at Op::Call decides whether it's a self-recursive call we can
@@ -1207,7 +1207,6 @@ pub fn lower_int_chunk_into<M: Module>(
                 if self_upval.get(ins.a() as usize).copied().unwrap_or(false) {
                     return None;
                 }
-                sees_return1 = true;
                 if pc + 1 < n {
                     bb_starts[pc + 1] = true;
                 }
@@ -1570,6 +1569,13 @@ pub fn lower_int_chunk_into<M: Module>(
         }
     }
 
+    // compiled code returns one value or none, the same on every path: a
+    // chunk that returns one on some paths and none on others is left to
+    // the interpreter
+    let returns = chunk_flow::reachable_returns(&proto.code, &pc_to_bb, &bb_successors);
+    if returns == (true, true) {
+        return None;
+    }
     let mut bb_predecessors: Vec<Vec<usize>> = vec![Vec::new(); num_bbs];
     for src in 0..num_bbs {
         for &dst in &bb_successors[src] {
@@ -4070,7 +4076,7 @@ pub fn lower_int_chunk_into<M: Module>(
         entry_id,
         ChunkMeta {
             num_args: num_params as u8,
-            returns_one: sees_return1,
+            returns_one: returns.1,
             arg_float_mask,
             arg_table_mask,
             ret_is_float,
