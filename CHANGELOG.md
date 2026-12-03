@@ -1307,6 +1307,40 @@ optimization.
 
 ---
 
+## [4.0.3] — 2026-12-04
+
+Two method JIT fixes for wrong results. With the JIT on (the default for
+`luna_jit` VMs and the `luna` binary), a function could return 0 where it
+should return nothing or nil. Turning the JIT off (`--no-jit`) was not affected. No
+public API changes.
+
+### Fixed
+
+- A function that returns a value on one path and falls off its end on
+  another returned a 0 where it should return nothing. In 5.3–5.5,
+  `local function f(a, b) if a == b then return a end end` gave one
+  value, 0, for `f(1, 99)`, where PUC gives none (issue #3). When the
+  returned value is computed, as in `if i < n then return i + 1 end`,
+  all dialects were affected, and a generic `for` driven by such a
+  function started over from 0 instead of ending. The method JIT
+  compiled such a function to return one value on every path. A function
+  whose reachable returns give one value on some paths and none on
+  others is now left to the interpreter. 4.0.2 is confirmed.
+- A function compiled by the method JIT returned a local that only a
+  branch assigns (`local r ... if i == 5 then r = i end ... return r`) as
+  the number 0 when the branch had not run, instead of nil, in every
+  dialect, and in 5.3–5.5 arithmetic on it went on with 0 instead of
+  raising. The compiler took
+  the branch's write as done on every path. Now a local some path leaves
+  nil is treated as nil where it is read. 3.2.2, 4.0.1 and 4.0.2 are
+  confirmed.
+
+### Changed
+
+- `Cargo.lock`: `ruzstd` 0.9.0 → 0.9.1 (RUSTSEC-2026-0344; reached through
+  luna-aot's `object` dependency) and `clipboard-win` 5.4.1 → 5.4.2 (5.4.1
+  was yanked; reached through the `repl-line-editor` feature).
+
 ## [4.0.2] — 2026-10-04
 
 A memory-safety fix in the trace JIT. With the JIT on (the default for
