@@ -1977,6 +1977,8 @@ pub fn lower_int_chunk_into<M: Module>(
     // emit consumes Nil-tagged stores via `current_is_nil` and so
     // does NOT bail on a Nil source; arith/cmp/SetTable scan bail.
     let mut is_nil_writer: Vec<bool>;
+    let may_nil =
+        chunk_flow::may_nil_by_pc(&proto.code, num_params, max_stack, &bb_pcs, &bb_successors);
     for _ in 0..4 {
         let pre_regs = reg_kinds.clone();
         let pre_ret = ret_kind;
@@ -1999,6 +2001,12 @@ pub fn lower_int_chunk_into<M: Module>(
         let mut pc = 0;
         while pc < n {
             let ins = proto.code[pc];
+            // the walk is in pc order, so a write it passed (one branch's)
+            // has not happened on every path: take the per-path state where
+            // some path reaches the op
+            if let Some(m) = &may_nil[pc] {
+                is_nil_writer[..m.len()].copy_from_slice(m);
+            }
             match ins.op() {
                 Op::LoadI => {
                     if !RegKind::unify(&mut reg_kinds[ins.a() as usize], RegKind::Int) {
