@@ -24,12 +24,14 @@ fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `target/<profile>`, where cargo put the C API's shared library.
+/// `target/<profile>`, where cargo puts the C API's shared library. The test
+/// executable is under its `deps` or, in cargo's newer layout, its `build`.
 fn lib_dir() -> PathBuf {
     let exe = std::env::current_exe().expect("test executable");
-    exe.parent()
+    exe.ancestors()
+        .find(|dir| dir.ends_with("deps") || dir.ends_with("build"))
         .and_then(Path::parent)
-        .expect("tests run from target/<profile>/deps")
+        .expect("tests run from under target/<profile>")
         .to_path_buf()
 }
 
