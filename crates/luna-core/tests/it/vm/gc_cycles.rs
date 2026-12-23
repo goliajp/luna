@@ -1,5 +1,5 @@
-//! Automatic and explicit collections seen from a program: what one explicit collection
-//! frees.
+//! Automatic and explicit collections seen from a program: how often a
+//! short pause collects, and what one explicit collection frees.
 
 use super::*;
 
@@ -46,6 +46,131 @@ const DIALECTS: [LuaVersion; 5] = [
 ];
 
 #[test]
+fn a_short_pause_is_paid_for_by_allocation() {
+    // with a pause of 100 or less a cycle is due as soon as the last one
+    // ends. Its steps are paid for by what is allocated meanwhile, an object
+    // visited for two bytes, and a table kept here counts under 128 bytes:
+    // the collector visits under 64 objects a table, however many are kept.
+    // A whole cycle at every safe point visits thousands a table.
+    for version in DIALECTS {
+        for pause in [0, 50, 99, 100] {
+            for n in [20_000, 80_000] {
+                let body = format!(
+                    "local keep = {{}} \
+                     for i = 1, {n} do n = i keep[i] = {{i}} end \
+                     return seen"
+                );
+                let seen = under_pause(version, pause, &body);
+                assert!(
+                    seen <= (64 * n) as f64,
+                    "{version:?} pause {pause}, {n} tables: {seen} visited"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_short_pause_holds_after_an_explicit_collection() {
+    // an explicit collection that ends a cycle automatic steps had worked on
+    // sets the threshold from the heap it leaves; one that finds no such
+    // cycle leaves the threshold of the last automatic cycle, at most half
+    // of the heap then. Either way the next cycle comes well before the old
+    // size. The tables are built in a function: no register holds them.
+    for version in DIALECTS {
+        for pause in [0, 50] {
+            let body = "local function build() \
+                     local keep = {} \
+                     for i = 1, 80000 do keep[i] = {i} end \
+                     return collectgarbage('count') \
+                 end \
+                 local full = build() \
+                 collectgarbage() \
+                 local c0, top = cycles, collectgarbage('count') \
+                 if top > full / 4 then return -1 end \
+                 while cycles == c0 and top < full do \
+                     local t = {c0} \
+                     top = math.max(top, collectgarbage('count')) \
+                 end \
+                 return top / full";
+            let at = under_pause(version, pause, body);
+            assert!(at >= 0.0, "{version:?}: the collection freed too little");
+            assert!(
+                at < 0.75,
+                "{version:?} pause {pause}: no collection until {at} of the old size"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_short_pause_frees_what_a_program_drops() {
+    // what the sweep frees leaves the byte count, and was allocated all the
+    // same: the cycle that frees a large heap is not held until the program
+    // has allocated as much again. Here it allocates about as much as it
+    // dropped, and under half of that is left
+    for version in DIALECTS {
+        for pause in [0, 50] {
+            let body = "local function build() \
+                     local keep = {} \
+                     for i = 1, 80000 do keep[i] = {i} end \
+                     return collectgarbage('count') \
+                 end \
+                 local full = build() \
+                 for i = 1, 80000 do local t = {i} end \
+                 return collectgarbage('count') / full";
+            let left = under_pause(version, pause, body);
+            assert!(
+                left < 0.5,
+                "{version:?} pause {pause}: {left} of the dropped heap is left"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cycle_ends_under_stores_into_marked_tables() {
+    // a store into a table already marked sends it back to be marked again;
+    // a program that stores into every table for each kilobyte it allocates
+    // undoes more marking than those bytes pay for. The cycle ends all the
+    // same: `Heap::take_step` releases it.
+    for version in DIALECTS {
+        let body = "local objs = {} \
+             for i = 1, 20000 do objs[i] = {i} end \
+             local c0 = cycles \
+             for r = 1, 3000 do \
+                 for i = 1, 20000 do objs[i][1] = r end \
+                 for j = 1, 8 do local t = {r, j} end \
+             end \
+             return cycles - c0";
+        let cycles = under_pause(version, 50, body);
+        assert!(cycles >= 1.0, "{version:?}: no cycle ended");
+    }
+}
+
+#[test]
+fn explicit_collections_leave_no_automatic_cycle_due() {
+    // the automatic steps set the next threshold when they end a cycle. An
+    // explicit collection that ends a cycle they were paying for sets it
+    // too: left where it was, already passed, it would start an automatic
+    // cycle after every explicit one. Sixty-four explicit collections while
+    // 400000 tables are built; the heap doubles six or seven times
+    for version in DIALECTS {
+        let body = "local keep = {} \
+             for i = 1, 400000 do \
+                 keep[i] = {i} \
+                 if i % 6250 == 0 then collectgarbage() end \
+             end \
+             return cycles - 64";
+        let automatic = under_pause(version, 200, body);
+        assert!(
+            automatic <= 9.0,
+            "{version:?}: {automatic} automatic collections"
+        );
+    }
+}
+
+#[test]
 fn one_collection_frees_tables_stored_into_in_mid_cycle() {
     // a step is 32 objects, so 3000 of them take the heap through two
     // cycles, and the stores between them fall in each phase. The six
@@ -53,7 +178,7 @@ fn one_collection_frees_tables_stored_into_in_mid_cycle() {
     // too, when the full collection comes: it starts from the roots, not
     // from what the barrier saw
     for version in DIALECTS {
-        for pause in [200] {
+        for pause in [0, 50, 200] {
             let body = "local function build(rounds) \
                      local keep = {} \
                      for i = 1, 20000 do keep[i] = {i} end \
@@ -83,7 +208,7 @@ fn one_collection_frees_tables_stored_into_in_mid_cycle() {
 #[test]
 fn one_collection_clears_weak_entries_and_runs_finalizers_in_mid_cycle() {
     for version in DIALECTS {
-        for pause in [200] {
+        for pause in [0, 50, 200] {
             let body = "local weak = setmetatable({}, {__mode = 'v'}) \
                  local ran = 0 \
                  local function build(rounds) \
@@ -125,7 +250,7 @@ fn stores_across_a_sweep_lose_no_object() {
     // and given new tables after a number of small steps that differs from
     // round to round: all of it is still there after two more collections
     for version in DIALECTS {
-        for pause in [200] {
+        for pause in [0, 50, 200] {
             let body = "local keep = {} \
                  for i = 1, 4000 do keep[i] = {i} end \
                  for round = 1, 80 do \

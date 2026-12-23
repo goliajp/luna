@@ -176,7 +176,7 @@ impl Vm {
     ///   2. Propagate  → drain gray up to `budget`; on exhaustion run atomic
     ///                   (`gc_finish_atomic` → tobefnz populated; finalizers
     ///                   run via `run_finalizers`) and enter Sweep
-    ///   3. Sweep      → `gc_sweep_step` up to (residual) `budget`
+    ///   3. Sweep      → `gc_sweep_step` up to `budget` again
     /// Returns true when this call completed the cycle's sweep (back to
     /// Pause). The budget is spent generously across phases — a large `n`
     /// can finish a whole cycle in one call (PUC stop-the-world step).

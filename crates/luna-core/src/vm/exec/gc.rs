@@ -21,9 +21,8 @@ impl Vm {
         self.gc_stepsize
     }
 
-    /// Set luna's collector knobs: heap growth before a new cycle (%), sweep
-    /// work per safe point, and the default step size (0 = a step completes
-    /// the cycle).
+    /// Set luna's collector knobs: the pause, the step multiplier and the
+    /// step size. Their fields in `state.rs` say where each is used.
     pub(crate) fn set_gc_pacing(&mut self, pause: i64, stepmul: i64, stepsize: i64) {
         self.gc_pause = pause;
         self.gc_stepmul = stepmul;
@@ -36,10 +35,6 @@ impl Vm {
     /// Running Propagate from a safe-point relies on objects being **born
     /// black during Propagate**: a newly allocated object never becomes
     /// dead-white at the atomic flip.
-    ///
-    /// Adaptive budget scales with heap size: 100M-object heap (heavy.lua's
-    /// `loadrep` stress) gets a 25M-object budget so a cycle completes in
-    /// O(SWEEP_DIVISOR) safe-points regardless of size.
     #[inline(always)]
     pub(crate) fn maybe_collect_garbage(&mut self, live_top: u32) {
         // everything live is rooted here; what is allocated next is young
@@ -51,14 +46,16 @@ impl Vm {
         // (`finish_results`, the Op::TailCall collapse, pcall unwind) clears
         // the slots it vacates, mirroring PUC's L->top discipline.
         self.gc_top = live_top;
-        // PUC stepmul: % of allocation rate. Higher = more GC work per
-        // safe-point (lower memory, more CPU). Default 100 = `live / 4` per
-        // step (~4 safe-points per cycle). stepmul=200 → `live / 2`, etc.
+        // the step multiplier on luna's scale, where 100 is every dialect's
+        // default (`lib_gc::sync_pacing`)
         const SWEEP_BASE: usize = 400; // 400 / stepmul=100 = divisor 4
         const MIN_BUDGET: usize = 64_000;
         let stepmul = self.gc_stepmul.max(1) as usize;
         let divisor = (SWEEP_BASE / stepmul).max(1);
-        let budget = (self.heap.live_objects() / divisor).max(MIN_BUDGET);
+        let want = (self.heap.live_objects() / divisor).max(MIN_BUDGET);
+        let Some(budget) = self.heap.take_step(want, stepmul) else {
+            return;
+        };
         if self.gc_step(budget) {
             self.heap.rearm_gc_pause(self.gc_pause);
         }
@@ -219,6 +216,7 @@ impl Vm {
     /// `luaC_fullgc`), finishing an incremental cycle in progress first.
     /// Returns the number of objects freed.
     pub(crate) fn full_collect(&mut self) -> usize {
+        let paced = self.heap.paced_cycle();
         if self.heap.gc_phase_is_propagate() {
             let mut m = self.heap.loan_marker();
             self.mark_roots(&mut m);
@@ -233,7 +231,20 @@ impl Vm {
         self.watch_errors();
         let freed = self.heap.gc_end_full(m);
         self.forget_dead_errors();
+        if paced {
+            self.heap.rearm_gc_pause(self.gc_pause);
+        }
         freed
+    }
+
+    /// An explicit step of `budget` objects; `true` when it ended the cycle.
+    pub(crate) fn explicit_step(&mut self, budget: usize) -> bool {
+        let paced = self.heap.paced_cycle();
+        let ended = self.gc_step(budget);
+        if ended && paced {
+            self.heap.rearm_gc_pause(self.gc_pause);
+        }
+        ended
     }
 
     /// Run a full collection with the VM's roots, then run any `__gc`

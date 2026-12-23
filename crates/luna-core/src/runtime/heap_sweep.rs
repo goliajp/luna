@@ -36,6 +36,7 @@ impl Heap {
             self.all = head;
         }
         self.live -= freed;
+        self.cycle_ended();
         // a sweep keeps the order of `all`, so the young boundary (marked,
         // so it survived) still splits new objects from old ones
         #[cfg(feature = "gc-verify")]
@@ -54,6 +55,7 @@ impl Heap {
     pub(crate) fn gc_sweep_step(&mut self, budget: usize) -> bool {
         let mut n = 0;
         let new_white = self.current_white;
+        let before = self.bytes;
         // SAFETY: `sweep_cur` is the list detached at the atomic step and holds only objects this heap allocated and has not freed; `next` is read before `free_obj`, and a survivor is relinked onto `all` before the walk moves on
         unsafe {
             while n < budget && !self.sweep_cur.is_null() {
@@ -81,8 +83,12 @@ impl Heap {
         // survivors went to the head of `all`, in front of the young
         // boundary: an emergency collection marks them as young, which only
         // keeps them longer
+        self.step_swept += before.saturating_sub(self.bytes);
+        // `bytes` went down, under the mark a step that waited may have left
+        self.swept_some();
         if self.sweep_cur.is_null() {
             self.phase = GcPhase::Pause;
+            self.cycle_ended();
             self.mem_ctx().gc_cycle_ended(self.bytes);
             #[cfg(any(debug_assertions, feature = "gc-verify"))]
             self.verify_slow_bits("sweep_step");

@@ -133,7 +133,7 @@ pub struct Vm {
     /// swapped with the execution context on a coroutine resume/yield
     pub(crate) hook: HookState,
     /// `collectgarbage`'s parameters as the dialect stores them; they set
-    /// the three knobs above through `set_gc_pacing`.
+    /// the three knobs below through `set_gc_pacing`.
     pub(crate) gc_params: crate::vm::lib_gc::GcParams,
     /// error object being threaded through a chain of __close handlers; a GC
     /// root for the duration (a handler may trigger collection)
@@ -195,10 +195,11 @@ pub struct Vm {
     /// identity object for the main thread, returned by `coroutine.running`
     /// (the main thread's context lives in the VM fields / `main_ctx`, not here)
     pub(super) main_coro: Option<Gc<Coro>>,
-    /// `collectgarbage("param", name [,value])` pacing parameters. The collector
-    /// is still stop-the-world, so these are stored/returned for API fidelity
-    /// (PUC round-trips them via `setparam`/`getparam`). Defaults mirror PUC's
-    /// `LUAI_GC*` knobs: pause=200, stepmul=100, stepsize=13.
+    /// What drives the collector's pacing, mapped from the parameters a
+    /// program sets (`lib_gc::sync_pacing`): the pause in
+    /// `Heap::rearm_gc_pause`, the step multiplier in
+    /// `Vm::maybe_collect_garbage` and `Heap::take_step`, the step size in
+    /// `lib_gc::step`.
     pub(super) gc_pause: i64,
     pub(super) gc_stepmul: i64,
     pub(super) gc_stepsize: i64,

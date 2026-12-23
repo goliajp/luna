@@ -10,7 +10,7 @@
 //!
 //! The parameters still drive luna's own pacing. A value is mapped onto luna's
 //! knob in proportion to the dialect's default, so the default leaves luna's
-//! pacing unchanged and doubling a parameter doubles its effect.
+//! pacing unchanged.
 
 use crate::runtime::Value;
 use crate::version::LuaVersion;
@@ -21,8 +21,8 @@ use crate::vm::exec::Vm;
 /// Objects swept per unit of an explicit `collectgarbage("step", n)`.
 const GC_STEP_OBJS: usize = 32;
 
-/// luna's own pacing defaults: heap growth before a new cycle (%), sweep work
-/// per safe point (see `Vm::maybe_collect_garbage`), and objects per step.
+/// luna's own defaults for the pause, the step multiplier and the step size,
+/// the last in units of `GC_STEP_OBJS` objects.
 pub(crate) const LUNA_PAUSE: i64 = 200;
 pub(crate) const LUNA_STEPMUL: i64 = 100;
 const LUNA_STEPSIZE: i64 = 13;
@@ -188,7 +188,7 @@ pub(crate) fn step(vm: &mut Vm, n: i64) -> bool {
             ss => (ss.max(1) as usize).saturating_mul(GC_STEP_OBJS),
         }
     };
-    vm.gc_step(budget)
+    vm.explicit_step(budget)
 }
 
 /// `setpause` / `setstepmul` / `setmajorinc`: store the new value (≤5.3 take
