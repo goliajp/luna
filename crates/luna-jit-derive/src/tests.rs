@@ -247,11 +247,11 @@ fn strip_helper_attrs_removes_only_helpers() {
         })
         .collect();
     assert!(
-        keep_paths.contains(&"inline".to_string()),
+        keep_paths.iter().any(|p| p == "inline"),
         "kept attrs: {keep_paths:?}"
     );
     assert!(
-        keep_paths.contains(&"doc".to_string()),
+        keep_paths.iter().any(|p| p == "doc"),
         "kept attrs: {keep_paths:?}"
     );
 }
