@@ -657,6 +657,19 @@ optimization.
 
 ### Fixed
 
+- A collector pause of 100 or less (125 or less in 5.5; set with
+  `collectgarbage("setpause", 50)`, in 5.5 `collectgarbage("param",
+  "pause", 50)`) could make the collector run at every point where it
+  may. Automatic collection now works at the pace at which the program
+  allocates; the pause a program reads back is unchanged. 4.0.3 has the
+  defect.
+
+- `collectgarbage()` frees what the program has dropped also when it
+  is called while an incremental collection is in its sweep: a table
+  stored into during the sweep was kept, with all it refers to, until
+  the collection after. Weak-table entries are cleared and finalizers
+  run in that one call. 4.0.3 has the defect.
+
 - A finalizer that runs while a library function is using the results of
   a call it made no longer overwrites them: in 5.1 to 5.3, `print` could
   fail with "'tostring' must return a string to 'print'" when a
