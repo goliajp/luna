@@ -43,11 +43,13 @@ impl Heap {
     /// Start a full stop-the-world collection (PUC `fullinc`): the
     /// marker the caller marks its roots with, then hands to
     /// [`Heap::gc_end_full`]. Any in-flight incremental cycle must have been
-    /// finished first (`gc_finish_atomic`, `gc_finish_sweep`). Barrier-
-    /// grayed objects carried over stay queued, and the gray stack's block
-    /// goes back to `gray` afterwards, so a collection does not regrow it.
+    /// finished first (`gc_finish_atomic`, `gc_finish_sweep`). The gray
+    /// queue is empty between cycles, so the collection starts from the
+    /// caller's roots alone; the queue's block goes back to `gray`
+    /// afterwards, so a collection does not regrow it.
     pub(crate) fn gc_begin_full(&mut self) -> Marker {
         debug_assert!(self.phase == GcPhase::Pause);
+        debug_assert!(self.gray.is_empty() && !self.gray_overflow);
         Marker {
             stack: self.gray.take(),
             overflow: std::mem::take(&mut self.gray_overflow),
@@ -293,11 +295,11 @@ impl Heap {
 
     /// Begin an incremental mark cycle (precondition: `Pause`): enter
     /// `GcPhase::Propagate` with a fresh PropagateState and lend out the
-    /// marker, with tobefnz and any barrier-carried gray already in it, for
-    /// the caller to mark its roots with and return through
-    /// [`Heap::stash_marker`].
+    /// marker, with tobefnz already in it, for the caller to mark its roots
+    /// with and return through [`Heap::stash_marker`].
     pub(crate) fn gc_begin_propagate(&mut self) -> Marker {
         debug_assert!(self.phase == GcPhase::Pause);
+        debug_assert!(self.gray.is_empty() && !self.gray_overflow);
         self.phase = GcPhase::Propagate;
         self.propagate = Some(PropagateState {
             weak: Vec::new(),

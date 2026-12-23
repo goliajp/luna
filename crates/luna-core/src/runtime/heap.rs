@@ -329,5 +329,8 @@ use self::mark::{blacken, drain_marker, survived_mark, weak_key_alive};
 mod verify;
 
 #[cfg(test)]
+#[path = "heap_barrier_tests.rs"]
+mod barrier_tests;
+#[cfg(test)]
 #[path = "heap_tests.rs"]
 mod tests;

@@ -6,9 +6,9 @@ impl Heap {
     /// Forward write barrier: when a BLACK `parent` acquires a fresh reference
     /// to a WHITE `child`, gray the child (strings go straight to BLACK as
     /// leaves) and push onto the persistent gray queue so the next propagate
-    /// step traces it. Mirrors PUC `luaC_barrier_`. No-op outside Propagate
-    /// (parent is gray or white — the mutator never sees a BLACK object live
-    /// outside an incremental cycle).
+    /// step traces it. Mirrors PUC `luaC_barrier_`. No-op outside Propagate:
+    /// a parent still black then is one the sweep has not reached, and with
+    /// the marking over there is nothing to keep the child for.
     #[inline(always)]
     pub fn barrier_forward<T: GcObject>(&mut self, parent: Gc<T>, child: Value) {
         // SAFETY: `parent` is a handle, so its object is allocated, and a `GcObject` starts with its header
@@ -23,7 +23,7 @@ impl Heap {
     unsafe fn barrier_forward_header(&mut self, parent: *mut GcHeader, child: Value) {
         // SAFETY: `parent` heads an allocated object (the caller's contract) and `child` holds a live handle; only flag bytes are read and written, no reference to either object is formed
         unsafe {
-            if !is_black((*parent).flags) {
+            if !is_black((*parent).flags) || self.phase != GcPhase::Propagate {
                 return;
             }
             let ch = match child {
@@ -52,7 +52,11 @@ impl Heap {
     /// demote the parent itself back to gray so propagate re-traces it.
     /// Mirrors PUC `luaC_barrierback_`. One call covers any number of
     /// subsequent stores until the next propagate finishes — much cheaper for
-    /// tables than per-child forward barriers. No-op outside Propagate.
+    /// tables than per-child forward barriers. Outside Propagate nothing is
+    /// queued: a parent still black is one the sweep has not reached, and
+    /// takes the colour the sweep would give it, so its next stores skip the
+    /// barrier. An object queued then would be a root of the next
+    /// collection, and keep what the program has dropped.
     #[inline(always)]
     pub fn barrier_back<T: GcObject>(&mut self, parent: Gc<T>) {
         // SAFETY: `parent` is a handle, so its object is allocated, and a `GcObject` starts with its header
@@ -92,6 +96,10 @@ impl Heap {
         unsafe {
             let f = (*parent).flags;
             if !is_black(f) {
+                return;
+            }
+            if self.phase != GcPhase::Propagate {
+                (*parent).flags = (*parent).with_slow((f & !COLOR_BITS) | self.current_white);
                 return;
             }
             (*parent).flags = (*parent).with_slow(f & !COLOR_BITS);

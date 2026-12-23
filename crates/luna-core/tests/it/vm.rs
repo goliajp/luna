@@ -114,6 +114,7 @@ mod embedding;
 mod errors;
 mod functions;
 mod gc;
+mod gc_cycles;
 mod io;
 mod libs;
 mod metamethods;
