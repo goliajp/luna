@@ -68,3 +68,44 @@ fn an_object_a_trace_moves_into_a_traced_table_survives_the_cycle() {
     assert_eq!(want, "[Int(1920)]");
     assert_eq!(run(src, true), want);
 }
+
+#[test]
+fn a_table_a_trace_stores_into_in_mid_cycle_is_freed_by_one_collection() {
+    // The traced loops store tables into tables after 8 to 320 collector
+    // steps of 32 objects, so with the cycle somewhere in its mark or its
+    // sweep, then the
+    // function returns and drops them. A store during the sweep must
+    // neither lose an object nor make the table a root of the collection
+    // that follows.
+    let src = r#"
+        collectgarbage("incremental")
+        collectgarbage()
+        local base = collectgarbage("count")
+        local ok, left = 0, 0
+        local function work(round)
+          local keep = {}
+          for i = 1, 4000 do keep[i] = {i} end
+          local full = collectgarbage("count")
+          for s = 1, round * 8 do collectgarbage("step", 1) end
+          for i = 1, 4000 do
+            keep[i].peer = keep[4001 - i]
+            keep[i].new = {i}
+          end
+          repeat until collectgarbage("step", 1)
+          for i = 1, 4000 do
+            if keep[i].peer[1] == 4001 - i and keep[i].new[1] == i then ok = ok + 1 end
+          end
+          for s = 1, round * 8 do collectgarbage("step", 1) end
+          for i = 1, 4000 do keep[i].peer = keep[i] end
+          return full
+        end
+        for round = 1, 40 do
+          local full = work(round)
+          collectgarbage()
+          if collectgarbage("count") > base + (full - base) / 4 then left = left + 1 end
+        end
+        return ok, left"#;
+    let want = run(src, false);
+    assert_eq!(want, "[Int(160000), Int(0)]");
+    assert_eq!(run(src, true), want);
+}

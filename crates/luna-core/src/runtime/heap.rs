@@ -112,9 +112,9 @@ pub use gc_ptr::{Gc, GcObject};
 /// Incremental GC phase.
 ///   * `Pause`     — no cycle in progress; all objects current-white.
 ///   * `Propagate` — gray queue + propagate-state populated; mutator runs
-///                   alongside `gc_step_propagate(budget)` calls. Born objects
-///                   stamp the current-white; barriers re-gray modified
-///                   parents. Transitions to `Sweep` via `gc_finish_atomic`.
+///                   alongside `gc_step_propagate(budget)` calls. Objects are
+///                   born black; barriers re-gray modified parents.
+///                   Transitions to `Sweep` via `gc_finish_atomic`.
 ///   * `Sweep`     — `sweep_cur` is the detached old heap being budget-swept.
 ///
 /// `mark_all` (the STW path used by `collect_ex`) sequences start_propagate +
@@ -146,8 +146,9 @@ pub struct Heap {
     /// PUC's `totalbytes`: every object and block at the size PUC gives it
     /// (`sizes`), not what luna's own objects take (see `heap_acct.rs`)
     pub(crate) bytes: usize,
-    /// `next_gc`, or `usize::MAX` while auto-GC is stopped: the one
-    /// comparison a safe point makes
+    /// `next_gc`, or the bytes at which a step not yet paid for is asked
+    /// for again (`Heap::take_step`), or `usize::MAX` while auto-GC is
+    /// stopped: the one comparison a safe point makes
     gc_limit: usize,
     /// PUC `g->currentwhite`: which white bit (WHITE0 or WHITE1) means
     /// "born / surviving this cycle". The other white is the dead-white that
@@ -249,9 +250,19 @@ pub struct Heap {
     #[cfg(feature = "gc-verify")]
     pub(crate) recently_freed: std::collections::HashSet<usize>,
     strings: StringTable,
-    /// Where the heap's memory comes from. Last, so the context outlives
-    /// whatever the other fields free through it.
+    /// Where the heap's memory comes from. After every field that frees
+    /// through it, so the context outlives them.
     mem: crate::runtime::mem::MemOwner,
+    // at the end, as only the collector uses them: the hot fields of
+    // the heap and of the Vm keep their offsets
+    /// `bytes` when the last cycle ended: what is allocated past it pays
+    /// for the steps of the next cycle (see `Heap::take_step`)
+    paid_from: usize,
+    /// what the steps of the cycle under way have been granted, in objects
+    step_taken: usize,
+    /// the bytes the sweep of the cycle under way has freed: they left
+    /// `bytes`, and were allocated all the same
+    step_swept: usize,
 }
 
 /// Initial auto-GC threshold and floor (PUC GCSTEPSIZE-ish pacing).
@@ -328,6 +339,12 @@ use self::mark::{blacken, drain_marker, survived_mark, weak_key_alive};
 #[path = "heap_verify.rs"]
 mod verify;
 
+#[cfg(test)]
+#[path = "heap_barrier_tests.rs"]
+mod barrier_tests;
+#[cfg(test)]
+#[path = "heap_pace_tests.rs"]
+mod pace_tests;
 #[cfg(test)]
 #[path = "heap_tests.rs"]
 mod tests;
