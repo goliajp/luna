@@ -17,7 +17,8 @@ concurrency:
 jobs:
   # ─────────────────────────────────────────────────────────────────
   # Native build + test matrix.
-  # Stable toolchain across three OS × the standard cargo commands.
+  # Stable toolchain across Linux and Windows × the standard cargo
+  # commands; macos.yml runs the same ones on macOS.
   # ─────────────────────────────────────────────────────────────────
   native:
     name: ${{ matrix.os }} stable
@@ -25,10 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # arm64 is covered by macos-latest and ubuntu-26.04-arm.
-        #
-        # xcode-27 is the only hosted label on macOS 27 (arm64); macos-latest
-        # is still macOS 26
+        # arm64 is covered by ubuntu-26.04-arm.
         #
         # windows-11-arm is left out: cranelift-object's PE/COFF
         # backend lacks `Aarch64AdrGotPage21` relocation support
@@ -38,8 +36,6 @@ jobs:
         os:
           - ubuntu-latest
           - ubuntu-26.04-arm
-          - macos-latest
-          - xcode-27
           - windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -59,10 +55,9 @@ jobs:
       # Exclude LLVM-backed alt-backend crates.
       # `llvm-jit-probe` + `luna-jit-llvm` unconditionally link inkwell
       # → llvm-sys → system LLVM 18 + Polly; none of the hosted runners
-      # (ubuntu-latest / macos-latest / windows-latest) ship LLVM 18 +
-      # Polly out of the box (`could not find native static library
-      # Polly`). They are dev-only alt-backend crates outside the
-      # embedder surface.
+      # (ubuntu-latest / windows-latest) ship LLVM 18 + Polly out of
+      # the box (`could not find native static library Polly`). They are
+      # dev-only alt-backend crates outside the embedder surface.
       - name: cargo build --workspace
         run: cargo build --workspace --all-targets --exclude llvm-jit-probe --exclude luna-jit-llvm
       - name: cargo test --workspace --lib

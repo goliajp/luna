@@ -133,8 +133,8 @@ Compatibility here is a measurement, not a claim.
 - **Seven fuzz targets** weekly, behind a gate that fails the run if any
   target leaves a crash artifact.
 - **Soak** runs bounded on second-half RSS drift under 1%.
-- The cross-platform matrix — ubuntu / macos / windows / ubuntu-arm ×
-  stable, plus wasm32 — runs per push.
+- The cross-platform matrix — ubuntu / windows / ubuntu-arm × stable,
+  plus wasm32 — runs per push; macOS runs before each merge and release.
 
 One lesson from the arc is worth repeating: a green check is not
 evidence that something ran. v2.17 found three gates that had never

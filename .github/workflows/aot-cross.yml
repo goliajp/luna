@@ -10,7 +10,8 @@ name: aot-cross
 # - s390x (build-only — same)
 # - Wine MinGW PE actual-run on a Linux host (build + run)
 # - MSVC PE from a Linux host with clang-cl + lld-link and an xwin
-#   sysroot, run under Wine; and from a macOS host, run on Windows
+#   sysroot, run under Wine (macos.yml builds it on a macOS host and
+#   runs it on Windows)
 #
 # The Wine, MSVC and Alpine jobs also build one tiny program per dialect
 # (5.1-5.5) and check that each binary reports its own dialect.
@@ -262,70 +263,6 @@ jobs:
       # with LUNA_AOT_MSVC_SYSROOT set the test must link instead of skipping
       - name: aot_msvc_link with the sysroot
         run: cargo test -p luna-aot --release --test it -- --nocapture aot_msvc_link
-
-  # ─────────────────────────────────────────────────────────────────
-  # The same from a macOS host, with Homebrew's LLVM and the sysroot in
-  # the directory `cargo xwin` caches it in, which luna-aot finds
-  # without LUNA_AOT_MSVC_SYSROOT. The binaries run on a Windows runner.
-  # ─────────────────────────────────────────────────────────────────
-  macos-msvc-pe-build:
-    name: MSVC PE built on macOS (xwin)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-      - name: install LLVM tools
-        run: |
-          set -eu
-          brew install llvm lld > /dev/null
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@v6
-        id: xwin-cache
-        with:
-          path: ~/Library/Caches/cargo-xwin/xwin
-          key: xwin-0.10.0-splat-x86_64-macos-v1
-      - name: xwin splat into cargo-xwin's cache directory
-        if: steps.xwin-cache.outputs.cache-hit != 'true'
-        run: |
-          set -eu
-          # no macOS release binary of xwin
-          cargo install xwin --version 0.10.0 --locked
-          xwin --accept-license splat --output "$HOME/Library/Caches/cargo-xwin/xwin"
-      - name: one program per dialect
-        run: |
-          set -eu
-          printf 'local s = 0\nfor i = 1, 100000 do s = s + i %% 7 end\nprint(_VERSION, s)\n' > /tmp/p.lua
-          mkdir -p out
-          for d in 5.1 5.2 5.3 5.4 5.5; do
-            cargo run -q -p luna-aot --release -- compile /tmp/p.lua \
-              --dialect "$d" --target x86_64-pc-windows-msvc --out "out/p-$d.exe" > /dev/null
-          done
-          file out/*
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-msvc-exes
-          path: out/
-
-  macos-msvc-pe-run:
-    name: MSVC PE built on macOS, run on Windows
-    needs: macos-msvc-pe-build
-    runs-on: windows-latest
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: macos-msvc-exes
-          path: out
-      - shell: bash
-        run: |
-          set -eu
-          for d in 5.1 5.2 5.3 5.4 5.5; do
-            OUT=$("out/p-$d.exe" | tr -d '\r')
-            echo "$d: $OUT"
-            [ "$OUT" = "$(printf 'Lua %s\t300000' "$d")" ] || { echo "::error::dialect $d binary printed: $OUT"; exit 1; }
-          done
 
   # ─────────────────────────────────────────────────────────────────
   # Alpine musl native E2E: in a real Alpine container (rather than
