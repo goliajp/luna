@@ -53,11 +53,19 @@ impl Vm {
         let stepmul = self.gc_stepmul.max(1) as usize;
         let divisor = (SWEEP_BASE / stepmul).max(1);
         let want = (self.heap.live_objects() / divisor).max(MIN_BUDGET);
-        let Some(budget) = self.heap.take_step(want, stepmul) else {
-            return;
-        };
-        if self.gc_step(budget) {
+        if self.auto_step(want, stepmul) {
             self.heap.rearm_gc_pause(self.gc_pause);
+        }
+    }
+
+    /// One automatic step of at most `want` objects, if it is paid for
+    /// (`Heap::take_step`); `true` when it ended the cycle. Never inlined:
+    /// every allocating instruction has a copy of the safe point above.
+    #[inline(never)]
+    fn auto_step(&mut self, want: usize, stepmul: usize) -> bool {
+        match self.heap.take_step(want, stepmul) {
+            Some(budget) => self.gc_step(budget),
+            None => false,
         }
     }
 
