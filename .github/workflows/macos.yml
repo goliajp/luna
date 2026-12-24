@@ -1,0 +1,151 @@
+name: macos
+
+# Every job that needs a hosted macOS runner. Such a runner often never
+# comes, so no push waits for one: this workflow is started by hand, on a
+# branch before it is merged and on the release commit before a release.
+# Linux and Windows run the same suites on every push (ci.yml, lto.yml,
+# llvm-aarch64.yml, aot-cross.yml).
+on:
+  workflow_dispatch:
+
+# one group per commit: a later start never cancels a run whose result counts
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # ─────────────────────────────────────────────────────────────────
+  # The build + test commands of ci.yml's `native` job (its comments
+  # give the reasons for the flags).
+  # ─────────────────────────────────────────────────────────────────
+  native:
+    name: ${{ matrix.os }} stable
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # xcode-27 is the only hosted label on macOS 27 (arm64); macos-latest
+        # is still macOS 26
+        os:
+          - macos-latest
+          - xcode-27
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # pruning the workspace crates leaves fingerprints that call a
+          # removed staticlib fresh
+          cache-workspace-crates: "true"
+      - name: cargo build --workspace
+        run: cargo build --workspace --all-targets --exclude llvm-jit-probe --exclude luna-jit-llvm
+      - name: cargo test --workspace --lib
+        run: cargo test --workspace --lib --exclude llvm-jit-probe --exclude luna-jit-llvm
+      - name: cargo test --workspace --release
+        run: cargo test --workspace --release --exclude llvm-jit-probe --exclude luna-jit-llvm -- --nocapture
+        # the lto job runs the suite as shipped
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+      - name: cargo test --doc --workspace
+        run: cargo test --doc --workspace --exclude llvm-jit-probe --exclude luna-jit-llvm
+
+  # ─────────────────────────────────────────────────────────────────
+  # The suite built as shipped (`[profile.release]`, fat LTO), as
+  # lto.yml runs it on Linux and Windows.
+  # ─────────────────────────────────────────────────────────────────
+  lto:
+    name: macos-latest release (lto)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo test --workspace --release
+        run: cargo test --workspace --release --exclude llvm-jit-probe --exclude luna-jit-llvm -- --nocapture
+
+  # ─────────────────────────────────────────────────────────────────
+  # The LLVM backend (`luna-jit --features llvm-jit`) on aarch64 macOS;
+  # llvm-aarch64.yml has aarch64 Windows and says what is special there.
+  # ─────────────────────────────────────────────────────────────────
+  llvm:
+    name: macos-latest LLVM backend
+    runs-on: macos-latest
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_RELEASE_LTO: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: install LLVM 18
+        run: |
+          brew install llvm@18 zstd
+          echo "LLVM_SYS_181_PREFIX=$(brew --prefix llvm@18)" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+      - name: cargo test -p luna-jit-llvm
+        run: cargo test --release -p luna-jit-llvm
+      - name: cargo test -p luna-jit --features llvm-jit (LLVM tests)
+        run: cargo test --release -p luna-jit --features llvm-jit --test it -- llvm_
+
+  # ─────────────────────────────────────────────────────────────────
+  # MSVC PE without Visual Studio from a macOS host (aot-cross.yml does it
+  # from Linux), with Homebrew's LLVM and the sysroot in the directory
+  # `cargo xwin` caches it in, which luna-aot finds without
+  # LUNA_AOT_MSVC_SYSROOT. The binaries run on a Windows runner.
+  # ─────────────────────────────────────────────────────────────────
+  macos-msvc-pe-build:
+    name: MSVC PE built on macOS (xwin)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: install LLVM tools
+        run: |
+          set -eu
+          brew install llvm lld > /dev/null
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v6
+        id: xwin-cache
+        with:
+          path: ~/Library/Caches/cargo-xwin/xwin
+          key: xwin-0.10.0-splat-x86_64-macos-v1
+      - name: xwin splat into cargo-xwin's cache directory
+        if: steps.xwin-cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          # no macOS release binary of xwin
+          cargo install xwin --version 0.10.0 --locked
+          xwin --accept-license splat --output "$HOME/Library/Caches/cargo-xwin/xwin"
+      - name: one program per dialect
+        run: |
+          set -eu
+          printf 'local s = 0\nfor i = 1, 100000 do s = s + i %% 7 end\nprint(_VERSION, s)\n' > /tmp/p.lua
+          mkdir -p out
+          for d in 5.1 5.2 5.3 5.4 5.5; do
+            cargo run -q -p luna-aot --release -- compile /tmp/p.lua \
+              --dialect "$d" --target x86_64-pc-windows-msvc --out "out/p-$d.exe" > /dev/null
+          done
+          file out/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-msvc-exes
+          path: out/
+
+  macos-msvc-pe-run:
+    name: MSVC PE built on macOS, run on Windows
+    needs: macos-msvc-pe-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-msvc-exes
+          path: out
+      - shell: bash
+        run: |
+          set -eu
+          for d in 5.1 5.2 5.3 5.4 5.5; do
+            OUT=$("out/p-$d.exe" | tr -d '\r')
+            echo "$d: $OUT"
+            [ "$OUT" = "$(printf 'Lua %s\t300000' "$d")" ] || { echo "::error::dialect $d binary printed: $OUT"; exit 1; }
+          done

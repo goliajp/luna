@@ -1,10 +1,10 @@
 name: llvm-aarch64
 
-# The LLVM backend (`luna-jit --features llvm-jit`) on aarch64 macOS and
-# Windows. Its compile thread writes code the Vm's thread then runs, which
-# on aarch64 is only correct with the writer's instruction cache
-# maintenance and the reader's `isb`; Linux aarch64 is covered on the
-# project's own machines. No hosted runner ships LLVM 18 with
+# The LLVM backend (`luna-jit --features llvm-jit`) on aarch64 Windows
+# (aarch64 macOS: macos.yml). Its compile thread writes code the Vm's
+# thread then runs, which on aarch64 is only correct with the writer's
+# instruction cache maintenance and the reader's `isb`; Linux aarch64 is
+# covered on the project's own machines. No hosted runner ships LLVM 18 with
 # `llvm-config` for Windows on aarch64 (the release has an installer
 # only), so that job builds it once and caches the install.
 
@@ -30,22 +30,6 @@ env:
   CARGO_PROFILE_RELEASE_LTO: "false"
 
 jobs:
-  macos:
-    name: macos-latest LLVM backend
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - name: install LLVM 18
-        run: |
-          brew install llvm@18 zstd
-          echo "LLVM_SYS_181_PREFIX=$(brew --prefix llvm@18)" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
-      - name: cargo test -p luna-jit-llvm
-        run: cargo test --release -p luna-jit-llvm
-      - name: cargo test -p luna-jit --features llvm-jit (LLVM tests)
-        run: cargo test --release -p luna-jit --features llvm-jit --test it -- llvm_
-
   windows:
     name: windows-11-arm LLVM backend
     runs-on: windows-11-arm
