@@ -57,7 +57,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/puc-multi
-          key: puc-${{ runner.os }}-${{ runner.arch }}-5.1.5-5.2.4-5.3.6-5.4.9-5.5.1-v1
+          key: puc-${{ runner.os }}-${{ runner.arch }}-5.1.5-5.2.4-5.3.6-5.4.9-5.5.1-v2
 
       - name: Build PUC 5.1.5 / 5.2.4 / 5.3.6 / 5.4.9 / 5.5.1
         # Always from the lua.org source releases: an apt package would
@@ -70,14 +70,35 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential
           mkdir -p /tmp/puc-multi && cd /tmp/puc-multi
+          echo "gcc targets by default: $(gcc -Q --help=target | awk '$1 == "-march=" {print $2}')"
+          # gcc on the 26.04 x86-64 image targets x86-64-v3 and fuses a - q*b
+          # into one rounding; the reference is the plain x86-64 build
+          baseline() {
+            [ "$(uname -m)" = x86_64 ] || return 0
+            sed -i 's/^CC= *gcc/& -march=x86-64/' src/Makefile
+            grep -q '^CC=.*-march=x86-64' src/Makefile
+          }
           for v in 5.1.5 5.2.4 5.3.6 5.4.9; do
             curl -fsSL "https://www.lua.org/ftp/lua-$v.tar.gz" | tar -xz
-            ( cd "lua-$v" && make posix > /dev/null )
+            ( cd "lua-$v" && baseline && make posix > /dev/null )
           done
           curl -fsSL https://www.lua.org/ftp/lua-5.5.1.tar.gz -o lua-5.5.1.tar.gz
           echo "1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce  lua-5.5.1.tar.gz" | sha256sum -c -
           tar -xzf lua-5.5.1.tar.gz && rm lua-5.5.1.tar.gz
-          ( cd lua-5.5.1 && make linux > /dev/null )
+          ( cd lua-5.5.1 && baseline && make linux > /dev/null )
+
+      - name: Check the reference's float modulo
+        # 5.1 and 5.2 compute a % b as a - floor(a/b)*b in C. A PUC built with
+        # fused multiply-add gives -12.868916576796 here: then the reference
+        # is wrong, not luna. aarch64 fuses by default, and so does luna there.
+        if: runner.arch == 'X64'
+        run: |
+          set -euo pipefail
+          for v in 5.1.5 5.2.4; do
+            got=$("/tmp/puc-multi/lua-$v/src/lua" -e 'local a, b = 4224018212046483, -37.716350000219585; print(a % b)')
+            echo "PUC $v: $got"
+            [ "$got" = -13 ] || { echo "::error::the reference PUC $v is built with fused multiply-add: got $got, expected -13"; exit 1; }
+          done
 
       - name: Point the harness at the PUC builds
         run: |
