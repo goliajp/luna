@@ -201,14 +201,6 @@ pub struct Heap {
     live: usize,
     /// byte threshold at which the VM should run a collection (auto-GC pacing)
     next_gc: usize,
-    /// `bytes` when the last cycle ended: what is allocated past it pays
-    /// for the steps of the next cycle (see `Heap::take_step`)
-    paid_from: usize,
-    /// what the steps of the cycle under way have been granted, in objects
-    step_taken: usize,
-    /// the bytes the sweep of the cycle under way has freed: they left
-    /// `bytes`, and were allocated all the same
-    step_swept: usize,
     seed: u32,
     /// Embedding memory cap. When `Some(n)`, the VM's run loop watches
     /// `bytes` between dispatch turns and, on overshoot, runs a full collect
@@ -258,9 +250,19 @@ pub struct Heap {
     #[cfg(feature = "gc-verify")]
     pub(crate) recently_freed: std::collections::HashSet<usize>,
     strings: StringTable,
-    /// Where the heap's memory comes from. Last, so the context outlives
-    /// whatever the other fields free through it.
+    /// Where the heap's memory comes from. After every field that frees
+    /// through it, so the context outlives them.
     mem: crate::runtime::mem::MemOwner,
+    // at the end, as only the collector uses them: the hot fields of
+    // the heap and of the Vm keep their offsets
+    /// `bytes` when the last cycle ended: what is allocated past it pays
+    /// for the steps of the next cycle (see `Heap::take_step`)
+    paid_from: usize,
+    /// what the steps of the cycle under way have been granted, in objects
+    step_taken: usize,
+    /// the bytes the sweep of the cycle under way has freed: they left
+    /// `bytes`, and were allocated all the same
+    step_swept: usize,
 }
 
 /// Initial auto-GC threshold and floor (PUC GCSTEPSIZE-ish pacing).
