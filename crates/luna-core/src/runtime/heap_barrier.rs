@@ -87,10 +87,12 @@ impl Heap {
     }
 
     /// [`Self::barrier_back`] on the parent's header, one body for every
-    /// object type.
+    /// object type. Never inlined, so that a caller stays small enough for
+    /// its own check of the stored value to be inlined.
     ///
     /// # Safety
     /// `parent` is the header of an allocated object.
+    #[inline(never)]
     unsafe fn barrier_back_header(&mut self, parent: *mut GcHeader) {
         // SAFETY: `parent` heads an allocated object (the caller's contract); only its flag byte is read and written
         unsafe {
