@@ -12,6 +12,11 @@
 //! quarter), and with the JIT off. The captured `print` output and the
 //! error message, if any, must be identical.
 //!
+//! Both runs take one hash seed from the input, and 5.5's `#` takes its
+//! random steps from it too. Of a table with holes `#` may return any
+//! border; where the string keys sit and, in 5.5, those steps decide which,
+//! so two interpreters with a seed each differ there, as two runs of PUC do.
+//!
 //! `$LUNA_FUZZ_DIALECT` (`5.1` … `5.5`, default `5.5`) picks the dialect.
 //! `$LUNA_FUZZ_JIT_STATS=<file>` appends, every 64 inputs, a line
 //! `inputs compiled dispatched errored skipped` (counts since the last
@@ -32,6 +37,8 @@
 use arbitrary::Unstructured;
 use libfuzzer_sys::fuzz_target;
 use luna_core::runtime::Value;
+use luna_core::runtime::table::set_len_search_seed;
+use luna_core::vm::Vm;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -80,9 +87,12 @@ enum Tiers {
 }
 
 /// `jit`: the tiers and the trace / call hot thresholds, `None` for the
-/// interpreter.
-fn run(src: &str, jit: Option<(Tiers, u32, u32)>) -> Outcome {
-    let mut vm = luna_jit::new_with_jit(program::dialect());
+/// interpreter. `seed`: see the module.
+fn run(src: &str, seed: u32, jit: Option<(Tiers, u32, u32)>) -> Outcome {
+    set_len_search_seed(Some(seed));
+    let mut vm = Vm::new_minimal_with_hash_seed(program::dialect(), seed);
+    luna_jit::install_default_jit(&mut vm);
+    vm.open_all_libs();
     match jit {
         Some((tiers, trace, call)) => {
             vm.set_jit_enabled(!matches!(tiers, Tiers::TraceOnly));
@@ -261,11 +271,14 @@ fuzz_target!(|data: &[u8]| {
     if show {
         eprintln!("=== source ({tiers:?}, trace hot {trace}, call hot {call}) ===\n{src}");
     }
-    let interp = run(&src, None);
+    let seed = data
+        .iter()
+        .fold(1u32, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()));
+    let interp = run(&src, seed, None);
     if show {
         eprintln!("=== interpreter finished ===");
     }
-    let jit = run(&src, Some((tiers, trace, call)));
+    let jit = run(&src, seed, Some((tiers, trace, call)));
     if show {
         eprintln!(
             "=== interpreter ===\n{}\nerror: {:?}\n=== jit ===\n{}\nerror: {:?}\ncompiled {} dispatched {} {}",
